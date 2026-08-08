@@ -6,7 +6,10 @@ import {
 } from "../../src/launch/preflight-orchestration.ts";
 import { __test__ as selectTest } from "../../src/backends/select.ts";
 
-const MUX_KEYS = ["CMUX_SOCKET_PATH", "TMUX", "ZELLIJ", "ZELLIJ_SESSION_NAME", "WEZTERM_UNIX_SOCKET", "HERDR_ENV"];
+const MUX_KEYS = [
+  "CMUX_SOCKET_PATH", "TMUX", "ZELLIJ", "ZELLIJ_SESSION_NAME",
+  "WEZTERM_UNIX_SOCKET", "HERDR_ENV", "ORCA_TERMINAL_HANDLE",
+];
 const sessionOk = { sessionManager: { getSessionFile: () => "/tmp/parent.jsonl" } };
 const sessionMissing = { sessionManager: { getSessionFile: () => null } };
 

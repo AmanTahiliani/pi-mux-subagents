@@ -1,4 +1,4 @@
-export type MuxBackend = "cmux" | "tmux" | "zellij" | "wezterm" | "herdr";
+export type MuxBackend = "cmux" | "tmux" | "zellij" | "wezterm" | "herdr" | "orca";
 
 export interface MuxAdapter {
   readonly name: MuxBackend;
@@ -68,6 +68,13 @@ export interface HerdrSurface {
   kind: HerdrSurfaceKind;
   workspaceId: string;
   terminalId: string;
+}
+
+export type OrcaSurfaceKind = "tab" | "pane";
+
+export interface OrcaSurface {
+  kind: OrcaSurfaceKind;
+  handle: string;
 }
 
 export interface PollResult {

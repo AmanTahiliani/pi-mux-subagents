@@ -194,8 +194,9 @@ Compatible mux implementations:
 3. `tmux`
 4. `zellij`
 5. `wezterm`
+6. `orca`
 
-The same order is used for auto-detection. Override the selection with `PI_SUBAGENT_MUX=<name>` to force one of those adapters or fail fast if that adapter is unavailable.
+The same order is used for auto-detection. Orca is intentionally last so an explicitly nested mux keeps its existing behavior; use `PI_SUBAGENT_MUX=orca` to force native Orca tabs. The Orca adapter is detected inside an Orca-managed terminal through `ORCA_TERMINAL_HANDLE` and resolves the version-matched CLI through `ORCA_CLI_COMMAND`, `orca-dev` in development sessions, or `orca`. Override the selection with `PI_SUBAGENT_MUX=<name>` to force one of those adapters or fail fast if that adapter is unavailable.
 
 ### `pi-mux-detect`
 
@@ -214,7 +215,7 @@ Sample output:
   "modeForced": null,
   "muxPreference": null,
   "muxPreferenceInvalid": null,
-  "reason": "auto-selected pane backend; mux=herdr from detection order [herdr,cmux,tmux,zellij,wezterm]"
+  "reason": "auto-selected pane backend; mux=herdr from detection order [herdr,cmux,tmux,zellij,wezterm,orca]"
 }
 ```
 

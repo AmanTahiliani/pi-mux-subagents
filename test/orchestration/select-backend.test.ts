@@ -13,6 +13,10 @@ const SAVED_KEYS = [
   "HERDR_ENV",
   "HERDR_PANE_ID",
   "HERDR_SOCKET_PATH",
+  "ORCA_TERMINAL_HANDLE",
+  "ORCA_WORKTREE_ID",
+  "ORCA_CLI_COMMAND",
+  "ORCA_DEV_REPO_ROOT",
 ];
 
 function snapshotEnv(): Record<string, string | undefined> {

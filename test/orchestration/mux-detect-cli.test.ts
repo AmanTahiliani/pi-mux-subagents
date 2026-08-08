@@ -40,7 +40,7 @@ describe("CLI buildDetectionPayload with stubs", () => {
     assert.ok(result.reason.includes("mux=herdr"), `reason: ${result.reason}`);
   });
 
-  for (const mux of ["cmux", "tmux", "zellij", "wezterm"] as const) {
+  for (const mux of ["cmux", "tmux", "zellij", "wezterm", "orca"] as const) {
     it(`pane-mux=${mux} auto path`, () => {
       const result = buildDetectionPayload({
         env: {},
@@ -56,7 +56,7 @@ describe("CLI buildDetectionPayload with stubs", () => {
     });
   }
 
-  for (const mux of ["cmux", "tmux", "zellij", "wezterm"] as const) {
+  for (const mux of ["cmux", "tmux", "zellij", "wezterm", "orca"] as const) {
     it(`PI_SUBAGENT_MUX=${mux} valid preference`, () => {
       const result = buildDetectionPayload({
         env: { PI_SUBAGENT_MUX: mux },
@@ -135,6 +135,7 @@ const SAVED_KEYS = [
   "TMUX",
   "ZELLIJ", "ZELLIJ_SESSION_NAME",
   "WEZTERM_UNIX_SOCKET",
+  "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "ORCA_CLI_COMMAND", "ORCA_DEV_REPO_ROOT",
   "PATH",
 ];
 
@@ -151,10 +152,10 @@ function restoreEnv(s: Record<string, string | undefined>): void {
   }
 }
 
-function installFakeHerdrOnPath(): { dir: string; restorePath: () => void } {
+function installFakeCommandOnPath(command: string): { dir: string; restorePath: () => void } {
   const dir = mkdtempSync(join(tmpdir(), "pi-mux-detect-fakebin-"));
   const script = "#!/bin/sh\nexit 0\n";
-  const target = join(dir, "herdr");
+  const target = join(dir, command);
   writeFileSync(target, script);
   chmodSync(target, 0o755);
   const previousPath = process.env.PATH;
@@ -276,7 +277,7 @@ describe("CLI vs runtime parity", () => {
       return;
     }
 
-    const fakeBin = installFakeHerdrOnPath();
+    const fakeBin = installFakeCommandOnPath("herdr");
     t.after(() => fakeBin.restorePath());
 
     process.env.HERDR_ENV = "1";
@@ -302,6 +303,40 @@ describe("CLI vs runtime parity", () => {
     assert.equal(payload.muxPreferenceInvalid, null);
     assert.equal(typeof payload.reason, "string");
     assert.ok(payload.reason.includes("mux=herdr"), `reason: ${payload.reason}`);
+  });
+
+  it("Orca via real runtime detection (fake orca on PATH)", (t) => {
+    if (process.platform === "win32") {
+      t.skip("Orca adapter PATH probe is POSIX-only");
+      return;
+    }
+
+    const fakeBin = installFakeCommandOnPath("orca");
+    t.after(() => fakeBin.restorePath());
+
+    process.env.ORCA_TERMINAL_HANDLE = "term_parent";
+    process.env.ORCA_WORKTREE_ID = "repo::/tmp/worktree";
+
+    shellTest.clearCommandAvailability();
+
+    const runtimeMux = realGetMuxBackend();
+    assert.equal(runtimeMux, "orca");
+
+    const runtimeBackend = realSelectBackend();
+    assert.equal(runtimeBackend, "pane");
+
+    const payload = buildDetectionPayload({
+      env: { ...process.env } as Record<string, string>,
+      getMuxBackend: realGetMuxBackend,
+      selectBackend: realSelectBackend,
+    });
+    assert.equal(payload.backend, "pane");
+    assert.equal(payload.mux, "orca");
+    assert.equal(payload.modeForced, null);
+    assert.equal(payload.muxPreference, null);
+    assert.equal(payload.muxPreferenceInvalid, null);
+    assert.ok(payload.reason.includes("mux=orca"), `reason: ${payload.reason}`);
+    assert.ok(payload.reason.includes("orca"), `reason: ${payload.reason}`);
   });
 });
 

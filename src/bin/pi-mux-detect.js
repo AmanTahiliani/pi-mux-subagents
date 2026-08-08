@@ -1199,12 +1199,252 @@ var weztermAdapter = {
   }
 };
 
+// src/mux/adapters/orca.ts
+import { accessSync, constants } from "node:fs";
+import { execFile as execFile6, execFileSync as execFileSync7 } from "node:child_process";
+import { promisify as promisify6 } from "node:util";
+var execFileAsync6 = promisify6(execFile6);
+function resolveOrcaExecutable(env = process.env) {
+  const configured = env.ORCA_CLI_COMMAND?.trim();
+  if (configured) return configured;
+  if (env.ORCA_DEV_REPO_ROOT) return "orca-dev";
+  return "orca";
+}
+function isExecutableAvailable(executable) {
+  if (executable.includes("/") || executable.includes("\\")) {
+    try {
+      accessSync(executable, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return hasCommand(executable);
+}
+function parseOrcaJson(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+function isSuccessfulEnvelope(value) {
+  if (!value || typeof value !== "object") return false;
+  const record = value;
+  return record.ok === true && !!record.result && typeof record.result === "object";
+}
+function parseOrcaCreateResult(value) {
+  if (!isSuccessfulEnvelope(value)) return null;
+  const terminal = value.result.terminal;
+  if (!terminal || typeof terminal !== "object") return null;
+  const handle = terminal.handle;
+  return typeof handle === "string" && handle.length > 0 ? { kind: "tab", handle } : null;
+}
+function parseOrcaSplitResult(value) {
+  if (!isSuccessfulEnvelope(value)) return null;
+  const split = value.result.split;
+  if (!split || typeof split !== "object") return null;
+  const handle = split.handle;
+  return typeof handle === "string" && handle.length > 0 ? { kind: "pane", handle } : null;
+}
+function parseOrcaReadResult(value) {
+  if (!isSuccessfulEnvelope(value)) return null;
+  const terminal = value.result.terminal;
+  if (!terminal || typeof terminal !== "object") return null;
+  const tail = terminal.tail;
+  if (!Array.isArray(tail) || !tail.every((line) => typeof line === "string")) return null;
+  return tail.join("\n");
+}
+function encodeOrcaSurface(kind, handle) {
+  return `orca:${kind}:${encodeURIComponent(handle)}`;
+}
+function decodeOrcaSurface(surface) {
+  const match = surface.match(/^orca:(tab|pane):(.+)$/);
+  if (!match) return null;
+  try {
+    const handle = decodeURIComponent(match[2]);
+    return handle ? { kind: match[1], handle } : null;
+  } catch {
+    return null;
+  }
+}
+function buildOrcaCreateArgs(params) {
+  const args = ["terminal", "create"];
+  if (params.worktreeId) args.push("--worktree", `id:${params.worktreeId}`);
+  args.push("--title", params.name);
+  if (!params.detach) args.push("--focus");
+  args.push("--json");
+  return args;
+}
+function buildOrcaSplitArgs(params) {
+  const axis = params.direction === "left" || params.direction === "right" ? "horizontal" : "vertical";
+  return [
+    "terminal",
+    "split",
+    "--terminal",
+    params.handle,
+    "--direction",
+    axis,
+    "--json"
+  ];
+}
+function buildOrcaCloseArgs(surface) {
+  const args = ["terminal", "close", "--terminal", surface.handle];
+  if (surface.kind === "tab") args.push("--tab");
+  args.push("--json");
+  return args;
+}
+function runOrcaJson(args) {
+  const executable = resolveOrcaExecutable();
+  const stdout = execFileSync7(executable, args, { encoding: "utf8" }).trim();
+  const parsed = parseOrcaJson(stdout);
+  if (parsed === null) {
+    throw new Error(`${executable} ${args.join(" ")} returned non-JSON output: ${stdout.slice(0, 200)}`);
+  }
+  return parsed;
+}
+async function runOrcaJsonAsync(args) {
+  const executable = resolveOrcaExecutable();
+  const { stdout } = await execFileAsync6(executable, args, { encoding: "utf8" });
+  const trimmed = stdout.trim();
+  const parsed = parseOrcaJson(trimmed);
+  if (parsed === null) {
+    throw new Error(`${executable} ${args.join(" ")} returned non-JSON output: ${trimmed.slice(0, 200)}`);
+  }
+  return parsed;
+}
+function requireSurface(surface) {
+  const decoded = decodeOrcaSurface(surface);
+  if (!decoded) {
+    throw new Error(`orca adapter received non-orca surface: ${surface}`);
+  }
+  return decoded;
+}
+function requireParentHandle() {
+  const handle = process.env.ORCA_TERMINAL_HANDLE;
+  if (!handle) {
+    throw new Error(
+      "ORCA_TERMINAL_HANDLE is not set \u2014 pi must be running inside an Orca terminal to create surfaces."
+    );
+  }
+  return handle;
+}
+function parseRequiredSurface(response, parser, operation) {
+  const surface = parser(response);
+  if (!surface) {
+    throw new Error(`Unexpected Orca ${operation} response: ${JSON.stringify(response).slice(0, 200)}`);
+  }
+  return surface;
+}
+var orcaAdapter = {
+  name: "orca",
+  isAvailable() {
+    return !!process.env.ORCA_TERMINAL_HANDLE && isExecutableAvailable(resolveOrcaExecutable());
+  },
+  setupHint() {
+    return "Start pi inside an Orca-managed terminal.";
+  },
+  createSurface(name, opts) {
+    const response = runOrcaJson(buildOrcaCreateArgs({
+      name,
+      worktreeId: process.env.ORCA_WORKTREE_ID,
+      detach: opts?.detach === true
+    }));
+    const surface = parseRequiredSurface(response, parseOrcaCreateResult, "terminal create");
+    return encodeOrcaSurface(surface.kind, surface.handle);
+  },
+  createSurfaceSplit(name, direction, fromSurface, opts) {
+    void name;
+    void opts;
+    const parentHandle = fromSurface ? requireSurface(fromSurface).handle : requireParentHandle();
+    const response = runOrcaJson(buildOrcaSplitArgs({ handle: parentHandle, direction }));
+    const surface = parseRequiredSurface(response, parseOrcaSplitResult, "terminal split");
+    return encodeOrcaSurface(surface.kind, surface.handle);
+  },
+  closeSurface(surface) {
+    runOrcaJson(buildOrcaCloseArgs(requireSurface(surface)));
+  },
+  sendCommand(surface, command) {
+    const { handle } = requireSurface(surface);
+    runOrcaJson([
+      "terminal",
+      "send",
+      "--terminal",
+      handle,
+      "--text",
+      command,
+      "--enter",
+      "--json"
+    ]);
+  },
+  sendEscape(surface) {
+    const { handle } = requireSurface(surface);
+    runOrcaJson([
+      "terminal",
+      "send",
+      "--terminal",
+      handle,
+      "--text",
+      "\x1B",
+      "--json"
+    ]);
+  },
+  readScreen(surface, lines = 50) {
+    const { handle } = requireSurface(surface);
+    const response = runOrcaJson([
+      "terminal",
+      "read",
+      "--terminal",
+      handle,
+      "--limit",
+      String(Math.max(1, lines)),
+      "--json"
+    ]);
+    const screen = parseOrcaReadResult(response);
+    if (screen === null) {
+      throw new Error(`Unexpected Orca terminal read response: ${JSON.stringify(response).slice(0, 200)}`);
+    }
+    return screen;
+  },
+  async readScreenAsync(surface, lines = 50) {
+    const { handle } = requireSurface(surface);
+    const response = await runOrcaJsonAsync([
+      "terminal",
+      "read",
+      "--terminal",
+      handle,
+      "--limit",
+      String(Math.max(1, lines)),
+      "--json"
+    ]);
+    const screen = parseOrcaReadResult(response);
+    if (screen === null) {
+      throw new Error(`Unexpected Orca terminal read response: ${JSON.stringify(response).slice(0, 200)}`);
+    }
+    return screen;
+  },
+  renameCurrentTab(title) {
+    const handle = requireParentHandle();
+    runOrcaJson(["terminal", "rename", "--terminal", handle, "--title", title, "--json"]);
+  },
+  renameWorkspace(title) {
+    void title;
+  }
+};
+
 // src/mux/index.ts
-var ADAPTERS = [herdrAdapter, cmuxAdapter, tmuxAdapter, zellijAdapter, weztermAdapter];
+var ADAPTERS = [
+  herdrAdapter,
+  cmuxAdapter,
+  tmuxAdapter,
+  zellijAdapter,
+  weztermAdapter,
+  orcaAdapter
+];
 function parseMuxPreference(raw) {
   const trimmed = (raw ?? "").trim().toLowerCase();
   if (!trimmed) return { preference: null, invalidRaw: null };
-  if (trimmed === "cmux" || trimmed === "tmux" || trimmed === "zellij" || trimmed === "wezterm" || trimmed === "herdr") {
+  if (trimmed === "cmux" || trimmed === "tmux" || trimmed === "zellij" || trimmed === "wezterm" || trimmed === "herdr" || trimmed === "orca") {
     return { preference: trimmed, invalidRaw: null };
   }
   return { preference: null, invalidRaw: trimmed };
@@ -1281,7 +1521,7 @@ function buildDetectionPayload({
       if (muxPreference2) {
         reason = `PI_SUBAGENT_MODE=pane forced pane backend; mux=${mux} selected via PI_SUBAGENT_MUX`;
       } else {
-        reason = `PI_SUBAGENT_MODE=pane forced pane backend; mux=${mux} from detection order [herdr,cmux,tmux,zellij,wezterm]`;
+        reason = `PI_SUBAGENT_MODE=pane forced pane backend; mux=${mux} from detection order [herdr,cmux,tmux,zellij,wezterm,orca]`;
       }
     } else {
       reason = "PI_SUBAGENT_MODE=pane forced pane backend; no mux available";
@@ -1291,7 +1531,7 @@ function buildDetectionPayload({
       if (muxPreference2) {
         reason = `auto-selected pane backend; mux=${mux} selected via PI_SUBAGENT_MUX`;
       } else {
-        reason = `auto-selected pane backend; mux=${mux} from detection order [herdr,cmux,tmux,zellij,wezterm]`;
+        reason = `auto-selected pane backend; mux=${mux} from detection order [herdr,cmux,tmux,zellij,wezterm,orca]`;
       }
     } else {
       reason = "auto-selected headless backend; no supported mux detected";

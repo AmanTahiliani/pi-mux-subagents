@@ -9,6 +9,7 @@
  *   cmux bash -c 'npm run test:integration'
  *   tmux new 'npm run test:integration'
  *   zellij --session pi  # then run: npm run test:integration
+ *   # or run directly inside an Orca-managed terminal
  */
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -35,7 +36,7 @@ const backends = getAvailableBackends();
 
 if (backends.length === 0) {
   console.log("⚠️  No mux backend available — skipping mux-surface integration tests");
-  console.log("   Run inside cmux or tmux to enable these tests.");
+  console.log("   Run inside cmux, tmux, zellij, herdr, or Orca to enable these tests.");
 }
 
 for (const backend of backends) {
